@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>云南省实时天气地图系统</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+    <script src="config.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="header-left">
+                <span>🌤️</span>
+                <h1>云南旅游气象看板V5.0</h1> 
+                <button id="reviewToggleBtn" class="review-toggle-btn">💬 评论</button>
+            </div>
+            <div class="header-right">
+                <div id="currentDate"></div>
+                <button id="loginBtn" class="login-btn">🔑 登录</button>
+                <div id="userInfo" class="user-info" style="display: none;">
+                    <span class="user-avatar">👤</span>
+                    <span id="userName" class="user-name">游客</span>
+                    <button id="logoutBtn" class="logout-btn">退出</button>
+                </div>
+                <div class="theme-switcher">
+                    <button id="themeBtn" class="theme-btn">🎨 主题切换</button>
+                    <div id="themeMenu" class="theme-menu">
+                        <div class="theme-option" data-theme="normal">普通风 (默认)</div>
+                        <div class="theme-option" data-theme="girl">少女风（面板风格）</div>
+                        <div class="theme-option" data-theme="hard">硬汉风（面板风格）</div>
+                        <hr class="theme-divider">
+                        <div class="opacity-control">
+                            <div class="opacity-label">左右面板透明度</div>
+                            <input type="range" id="opacitySlider" min="0" max="100" value="80">
+                            <div class="opacity-value" id="opacityValue">80%</div>
+                        </div>
+                        <hr class="theme-divider">
+                        <div class="theme-option" id="customWallpaperBtn">静态壁纸</div>
+                        <div class="theme-option" id="dynamicWallpaperBtn">动态壁纸</div>
+                        <div class="theme-option" id="resetWallpaperBtn">重置壁纸</div>
+                    </div>
+                </div>
+                <input type="file" id="wallpaperInput" accept="image/*" style="display: none;">
+                <input type="file" id="dynamicWallpaperInput" accept="image/gif,video/mp4" style="display: none;">
+                
+                <!-- 动态壁纸控制按钮 -->
+                <div id="wallpaperControls" class="wallpaper-controls" style="display: none;">
+                    <button id="playPauseBtn" class="control-btn">⏸️</button>
+                    <button id="muteBtn" class="control-btn">🔇</button>
+                </div>
+            </div>
+        </div>
+        
+        <div id="alertBar" class="alert-bar" style="display: none;">
+            <span class="alert-icon">⚠️ 天气预警</span>
+            <marquee id="alertText" behavior="scroll" direction="left" scrollamount="5"></marquee>
+        </div>
+        
+        <div class="main-content">
+            <div class="left-panel">
+                <div id="normalPanels">
+                <div class="card">
+                    <h3 class="card-title">🤖 AI 穿搭建议</h3>
+                    <div id="aiOutfitContent">
+                        <p style="font-size:13px; color:#6b7280; text-align:center; padding:20px;">点击地图上的城市区域，AI 将结合实况天气为您生成穿搭建议...</p>
+                    </div>
+                </div>
+                
+                <div class="card poi-panel" id="poiPanel">
+                    <h3 class="card-title">📍 周边搜索</h3>
+                    <div class="poi-search-box">
+                        <input type="text" id="poiSearchInput" placeholder="搜索地点名称（如：大理古城）" class="poi-input">
+<button class="btn btn-primary" id="searchPOI" style="width:100%; margin-top: 10px;">🔍 搜索周边</button>
+                    </div>
+                    <div id="poiResults" class="poi-results">
+                        <p style="font-size:13px; color:#6b7280; text-align:center; padding:20px;">双击地图任意位置，选择类型后搜索周边设施<br>或在搜索框中输入地点名称搜索</p>
+                    </div>
+                    <button class="btn" id="clearPOIMarkers" style="width:100%; display: none;">🗑️ 清除标记</button>
+                </div>
+                </div>
+
+                <div id="reviewPanel" class="card" style="display: none;">
+                    <h3 class="card-title">💬 旅游评论</h3>
+                    <div id="reviewCityName" style="font-size: 14px; color: #1e40af; font-weight: bold; margin-bottom: 12px;">点击地图上的地州市查看评论</div>
+                    <div id="reviewList" class="review-list">
+                        <p style="font-size:13px; color:#6b7280; text-align:center; padding:20px;">点击地图上的地州市，查看大家的真实评价</p>
+                    </div>
+                    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #e5e7eb;">
+                    <div class="review-form">
+                        <div class="review-form-title">✍️ 写评价</div>
+                        <div class="review-tag-toggle">
+                            <button class="review-tag-option active" data-tag="推荐">👍 推荐</button>
+                            <button class="review-tag-option" data-tag="避雷">👎 避雷</button>
+                        </div>
+                        <div class="review-star-picker">
+                            <span class="star-label">评分：</span>
+                            <span class="star-rating">
+                                <span class="star" data-rating="1">☆</span>
+                                <span class="star" data-rating="2">☆</span>
+                                <span class="star" data-rating="3">☆</span>
+                                <span class="star" data-rating="4">☆</span>
+                                <span class="star" data-rating="5">☆</span>
+                            </span>
+                        </div>
+                        <textarea id="reviewTextInput" class="review-textarea" placeholder="分享你的真实体验..." rows="3"></textarea>
+                        <button id="submitReviewBtn" class="btn submit-review-btn">📝 发布评价</button>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="map-container">
+                <div class="layer-selector">
+                    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+                        <label style="font-size: 13px; color: #333; font-weight: bold;">显示地名</label>
+                        <label class="switch">
+                            <input type="checkbox" id="cityLabelsToggle" checked>
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+                        <label style="font-size: 13px; color: #333; font-weight: bold;">温度填色</label>
+                        <label class="switch">
+                            <input type="checkbox" id="tempLayerToggle" checked>
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <select onchange="changeMapLayer(this.value)">
+                        <option value="standard">标准地图</option>
+                        <option value="satellite">卫星影像</option>
+                    </select>
+                </div>
+                <div id="map"></div>
+                <div class="temp-legend">
+                    <div class="legend-title">温度 (℃)</div>
+                    <div class="legend-items">
+                        <div class="legend-item"><span style="background:#ef4444"></span> &gt;30</div>
+                        <div class="legend-item"><span style="background:#f97316"></span> 25-30</div>
+                        <div class="legend-item"><span style="background:#fcd34d"></span> 18-25</div>
+                        <div class="legend-item"><span style="background:#60a5fa"></span> 10-18</div>
+                        <div class="legend-item"><span style="background:#93c5fd"></span> &lt;10</div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="right-panel">
+                <div class="card weather-card">
+                    <div class="card-header-flex">
+                        <div>
+                            <div id="cityNameDisplay" style="font-size: 20px; font-weight: bold;">云南省</div>
+                            <div id="tempRangeDisplay" style="font-size: 13px; opacity: 0.8; margin: 5px 0;">等待实况数据...</div>
+                            <div style="font-size: 40px; font-weight: bold; margin-top:10px;">
+                                <span id="currentTempDisplay">--℃</span>
+                                <span id="weatherIconDisplay">🌤️</span>
+                            </div>
+                        </div>
+                        <div class="status-badge" id="dataStatus">同步中</div>
+                    </div>
+                    
+                    <div class="weather-grid">
+                        <div class="grid-item">
+                            <span class="label">湿度</span>
+                            <span class="value">💧 <span id="humidity">--</span>%</span>
+                        </div>
+                        <div class="grid-item">
+                            <span class="label">风速</span>
+                            <span class="value">💨 <span id="windSpeed">--</span>级</span>
+                        </div>
+                        <div class="grid-item">
+                            <span class="label">风向</span>
+                            <span class="value">🧭 <span id="windDir">--</span></span>
+                        </div>
+                    </div>
+                    
+                    <div class="forecast-section">
+                        <div class="section-title">未来天气预报</div>
+                        <div class="forecast-container" id="forecastContainer"></div>
+                    </div>
+
+                </div>
+                
+                <div class="card festival-card" id="festivalPanel">
+                    <div class="card-header-flex festival-header-row" style="cursor:pointer;" id="festivalToggle">
+                        <h3 class="card-title">🎊 节庆天气</h3>
+                        <span class="festival-toggle-icon" id="festivalToggleIcon">▲</span>
+                    </div>
+                    <div id="festivalBody">
+                        <div class="festival-loading">
+                            <div class="festival-spinner"></div>
+                            <p style="text-align:center; color:#6b7280; font-size:13px;">正在获取节庆天气...</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card route-panel" id="routePanel">
+                    <h3 class="card-title">🗺️ 驾车导航</h3>
+                    <input type="text" id="origin" placeholder="起点" class="route-input">
+                    <input type="text" id="destination" placeholder="终点" class="route-input">
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+                        <label style="font-size: 13px; color: #6b7280;">路径天气</label>
+                        <label class="switch">
+                            <input type="checkbox" id="weatherPathToggle" checked>
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <button class="btn" id="showWeatherChartBtn" style="width:100%; margin-bottom: 10px; background: #3b82f6; color: white;">📊 显示路线气温折线图</button>
+                    <div id="avgResultToast" class="avg-toast" style="display: none;">
+                        <div class="avg-toast-content"></div>
+                    </div>
+                    <button class="btn btn-primary" id="searchRoute" style="width:100%">开始规划</button>
+                    <div id="routeOptions"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script src="main.js"></script>
+</body>
+</html>
