@@ -130,6 +130,17 @@
                             <span class="slider round"></span>
                         </label>
                     </div>
+                    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+                        <label style="font-size: 13px; color: #333; font-weight: bold;">等温线</label>
+                        <label class="switch">
+                            <input type="checkbox" id="isothermToggle">
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <div id="isothermOpacityControl" style="margin-bottom: 10px; display: none;">
+                        <label style="font-size: 12px; color: #6b7280;">透明度</label>
+                        <input type="range" id="isothermOpacitySlider" min="10" max="100" value="70" style="width: 100%; margin-top: 3px;">
+                    </div>
                     <select onchange="changeMapLayer(this.value)">
                         <option value="standard">标准地图</option>
                         <option value="satellite">卫星影像</option>

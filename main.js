@@ -147,6 +147,9 @@ function showReviews(cityName) {
 
 let weatherData = {};
 let geoJsonLayer = null;
+let isothermLayer = null;
+let isothermEnabled = false;
+let isothermOpacity = 0.7;
 let currentMapType = 'standard';
 let routeLayers = [];
 let cityLabelsLayer = null;
@@ -485,7 +488,14 @@ window.changeMapLayer = function(type) {
     }
 };
 
-leafletMap.on('zoomend', updateCityLabelsSize);
+leafletMap.on('zoomend', function() {
+    updateCityLabelsSize();
+    // 缩放超过阈值后关闭城市天气弹窗，避免在高倍率下遮挡 POI 等元素
+    const CITY_POPUP_MAX_ZOOM = 10;
+    if (leafletMap.getZoom() > CITY_POPUP_MAX_ZOOM) {
+        leafletMap.closePopup();
+    }
+});
 
 document.getElementById('cityLabelsToggle').addEventListener('change', function() {
     cityLabelsEnabled = this.checked;
@@ -648,12 +658,16 @@ function loadGeo() {
                     return getFeatureStyle(w ? w.temp : 20, false);
                 },
                 onEachFeature: function(feature, layer) {
+                    // 城市天气弹窗展示的缩放阈值：放大到街道级别(>10)后不再显示
+                    const CITY_POPUP_MAX_ZOOM = 10;
                     layer.on({
                         mouseover: function(e) {
                             const w = getSafeWeatherData(feature.properties.name);
-                            layer.setStyle(getFeatureStyle(w ? w.temp : 20, true));
-                            if (w) {
-                                L.popup({ className: 'city-popup' })
+                            const hoverStyle = getFeatureStyle(w ? w.temp : 20, true);
+                            layer.setStyle(hoverStyle);
+                            // 仅在缩放级别较低（省/市视野）时显示城市天气弹窗，避免遮挡高倍率下的 POI 等元素
+                            if (w && leafletMap.getZoom() <= CITY_POPUP_MAX_ZOOM) {
+                                this._cityPopup = L.popup({ className: 'city-popup' })
                                     .setLatLng(e.latlng)
                                     .setContent(`
                                         <div style="text-align:center;">
@@ -668,7 +682,13 @@ function loadGeo() {
                         mouseout: function(e) {
                             const w = getSafeWeatherData(feature.properties.name);
                             layer.setStyle(getFeatureStyle(w ? w.temp : 20, false));
-                            leafletMap.closePopup();
+                            // 关闭城市天气弹窗（仅低缩放级别时存在）
+                            if (this._cityPopup) {
+                                leafletMap.removeLayer(this._cityPopup);
+                                this._cityPopup = null;
+                            } else {
+                                leafletMap.closePopup();
+                            }
                         },
                         click: function(e) {
                             const w = getSafeWeatherData(feature.properties.name);
@@ -718,6 +738,80 @@ function saveRouteStates() {
 function clearWeatherPathLayers() {
     weatherPathLayers.forEach(layer => { if (leafletMap.hasLayer(layer)) leafletMap.removeLayer(layer); });
     weatherPathLayers = [];
+}
+
+// ==========================================
+// 等温线图层 (isotherms_avg.geojson)
+// ==========================================
+function loadIsotherms() {
+    if (isothermLayer) {
+        if (leafletMap.hasLayer(isothermLayer)) leafletMap.removeLayer(isothermLayer);
+        isothermLayer = null;
+    }
+    fetch('isotherms_avg.geojson')
+        .then(res => res.json())
+        .then(data => {
+            isothermLayer = L.geoJSON(data, {
+                style: function(feature) {
+                    const t = feature.properties.temp;
+                    const color = getColorByTemperature(t);
+                    return {
+                        color: color,
+                        weight: 2.5,
+                        opacity: isothermOpacity,
+                        dashArray: '6, 4'
+                    };
+                },
+                onEachFeature: function(feature, layer) {
+                    const t = feature.properties.temp;
+                    layer.bindTooltip(`<b>${t}°C</b>`, {
+                        permanent: false,
+                        direction: 'center',
+                        className: 'isotherm-tooltip',
+                        offset: [0, 0]
+                    });
+                }
+            });
+            if (isothermEnabled) {
+                isothermLayer.addTo(leafletMap);
+            }
+        })
+        .catch(err => console.warn('加载等温线数据失败:', err));
+}
+
+function toggleIsotherm() {
+    if (!isothermLayer) {
+        loadIsotherms();
+    }
+    if (isothermEnabled) {
+        if (isothermLayer && !leafletMap.hasLayer(isothermLayer)) {
+            isothermLayer.addTo(leafletMap);
+        }
+    } else {
+        if (isothermLayer && leafletMap.hasLayer(isothermLayer)) {
+            leafletMap.removeLayer(isothermLayer);
+        }
+    }
+    const opacityCtrl = document.getElementById('isothermOpacityControl');
+    if (opacityCtrl) {
+        opacityCtrl.style.display = isothermEnabled ? '' : 'none';
+    }
+}
+
+function updateIsothermOpacity() {
+    if (!isothermLayer) return;
+    isothermLayer.eachLayer(function(layer) {
+        if (layer.setStyle) {
+            const t = layer.feature.properties.temp;
+            const color = getColorByTemperature(t);
+            layer.setStyle({
+                color: color,
+                weight: 2.5,
+                opacity: isothermOpacity,
+                dashArray: '6, 4'
+            });
+        }
+    });
 }
 
 document.getElementById('weatherPathToggle').addEventListener('change', function() {
@@ -905,20 +999,27 @@ function showWeatherAlongRoute(weatherData) {
     routeWeatherData = weatherData;
     
     setTimeout(() => {
+        const totalCount = weatherData.length;
         weatherData.forEach((item, index) => {
             const icon = getWeatherIcon(item.weather);
+            // 每个标记递增 zIndexOffset，确保后面的标记不会被前面的遮挡
+            // 起始值310，高于城市标签(300)和路线线条(200)，低于起终点(400/500)
+            const markerZIndex = 310 + index;
+            // 动态计算气泡偏移：如果天气标记数量多，交替偏移避免堆叠
+            const offsetY = (index % 2 === 0 && totalCount > 3) ? -35 : 15;
+            
             const weatherMarker = L.divIcon({
-                html: `<div class="weather-path-marker" style="background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); padding: 5px 10px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.2); display: flex; align-items: center; gap: 5px; transition: all 0.3s ease; z-index: 150;">
+                html: `<div class="weather-path-marker" style="background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(10px); padding: 5px 10px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.2); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; pointer-events: auto; cursor: pointer;">
                         <span>${icon}</span>
                         <span style="font-size: 12px; font-weight: bold;">${item.weather}</span>
                         <span style="font-size: 11px; color: #ef4444; font-weight: bold;">${item.temperature}℃</span>
                       </div>`,
-                className: 'weather-path-marker',
-                iconSize: [80, 30],
-                iconAnchor: [40, 15],
-                popupAnchor: [0, -15]
+                className: 'weather-path-marker-icon',
+                iconSize: null,
+                iconAnchor: null,
+                popupAnchor: [0, offsetY - 5]
             });
-            const marker = L.marker(item.location, { icon: weatherMarker, zIndexOffset: 220 })
+            const marker = L.marker(item.location, { icon: weatherMarker, zIndexOffset: markerZIndex })
             .bindPopup(`
                 <div style="padding: 10px;">
                     <div style="font-weight: bold; margin-bottom: 5px;">${item.district}</div>
@@ -932,13 +1033,24 @@ function showWeatherAlongRoute(weatherData) {
                 </div>
             `)
             .addTo(leafletMap);
+            
+            // 鼠标悬停时提升 zIndex，并缩放
             marker.on('mouseover', function() {
                 const iconEl = this._icon;
-                if (iconEl) { iconEl.style.transform = 'scale(1.1)'; iconEl.style.zIndex = 180; }
+                if (iconEl) { 
+                    iconEl.style.transform = 'scale(1.1)'; 
+                    iconEl.style.zIndex = 1000;
+                    // 提升整个 marker pane 的层级
+                    this.setZIndexOffset(1000);
+                }
             });
             marker.on('mouseout', function() {
                 const iconEl = this._icon;
-                if (iconEl) { iconEl.style.transform = 'scale(1)'; iconEl.style.zIndex = 150; }
+                if (iconEl) { 
+                    iconEl.style.transform = 'scale(1)'; 
+                    iconEl.style.zIndex = '';
+                    this.setZIndexOffset(markerZIndex);
+                }
             });
             marker.on('click', function(e) {
                 e.originalEvent.stopPropagation();
@@ -2301,6 +2413,25 @@ let reviewMode = false;
 document.addEventListener('DOMContentLoaded', () => {
     initPOISearch();
     loadFestivalWeather();
+    loadIsotherms();
+
+    // 等温线开关
+    const isothermToggle = document.getElementById('isothermToggle');
+    if (isothermToggle) {
+        isothermToggle.addEventListener('change', function() {
+            isothermEnabled = this.checked;
+            toggleIsotherm();
+        });
+    }
+
+    // 等温线透明度
+    const isothermOpacitySlider = document.getElementById('isothermOpacitySlider');
+    if (isothermOpacitySlider) {
+        isothermOpacitySlider.addEventListener('input', function() {
+            isothermOpacity = this.value / 100;
+            updateIsothermOpacity();
+        });
+    }
 
     // 节庆天气折叠切换
     const festivalToggle = document.getElementById('festivalToggle');
