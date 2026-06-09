@@ -890,19 +890,181 @@ body.theme-girl .route-option:hover {
     background: #fdf2f8 !important;
 }
 
-/* 等温线 tooltip */
-.isotherm-tooltip {
-    background: rgba(0, 0, 0, 0.75);
-    border: none;
-    border-radius: 6px;
-    color: #fff;
-    font-size: 13px;
-    font-weight: bold;
-    padding: 4px 8px;
-    white-space: nowrap;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+/* 分层设色热力图叠加样式 */
+.isotherm-heatmap-overlay {
+    pointer-events: none;
+    z-index: 400;
+    mix-blend-mode: multiply;
+    image-rendering: auto;
+    border-radius: 4px;
 }
 
-.isotherm-tooltip::before {
-    display: none;
+/* AI 智能旅行计划面板 */
+.itinerary-panel {
+    margin-top: 15px;
 }
+.itinerary-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 0;
+    user-select: none;
+}
+.itinerary-toggle-icon {
+    font-size: 12px;
+    color: #9ca3af;
+    transition: transform 0.2s;
+}
+.itinerary-form {
+    margin-bottom: 12px;
+}
+.itinerary-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.itinerary-select {
+    flex: 1;
+    padding: 8px 10px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    font-size: 13px;
+    color: #374151;
+    background: white;
+    outline: none;
+    cursor: pointer;
+    transition: border-color 0.2s;
+}
+.itinerary-select:focus {
+    border-color: #8b5cf6;
+    box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.1);
+}
+.itinerary-result {
+    max-height: 400px;
+    overflow-y: auto;
+    margin-top: 10px;
+}
+.itinerary-day-card {
+    background: linear-gradient(135deg, #f5f3ff, #ede9fe);
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 12px;
+    border-left: 4px solid #8b5cf6;
+    transition: all 0.2s;
+}
+.itinerary-day-card:hover {
+    box-shadow: 0 4px 12px rgba(139, 92, 246, 0.15);
+}
+.itinerary-day-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+}
+.itinerary-day-title {
+    font-weight: bold;
+    font-size: 14px;
+    color: #5b21b6;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.itinerary-day-weather {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-weight: bold;
+}
+.itinerary-day-weather.sunny { background: #fef3c7; color: #92400e; }
+.itinerary-day-weather.rain { background: #dbeafe; color: #1e40af; }
+.itinerary-day-weather.cloudy { background: #f3f4f6; color: #4b5563; }
+.itinerary-time-block {
+    margin: 6px 0;
+    padding: 8px 10px;
+    background: rgba(255,255,255,0.7);
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+.itinerary-time-label {
+    font-weight: bold;
+    color: #7c3aed;
+    font-size: 12px;
+    margin-bottom: 2px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.itinerary-tip {
+    margin-top: 8px;
+    padding: 8px 10px;
+    background: #fef2f2;
+    border-radius: 8px;
+    font-size: 11px;
+    color: #991b1b;
+    line-height: 1.5;
+    border-left: 3px solid #ef4444;
+}
+.itinerary-tip-icon {
+    margin-right: 4px;
+}
+.itinerary-spot-marker {
+    background: #8b5cf6;
+    color: white;
+    border-radius: 50%;
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: bold;
+    border: 2px solid white;
+    box-shadow: 0 2px 8px rgba(139, 92, 246, 0.4);
+    transition: transform 0.2s;
+}
+.itinerary-spot-marker:hover { transform: scale(1.15); }
+.itinerary-loading {
+    text-align: center;
+    padding: 20px;
+    color: #7c3aed;
+}
+.itinerary-spinner {
+    width: 32px;
+    height: 32px;
+    border: 3px solid #e5e7eb;
+    border-top: 3px solid #8b5cf6;
+    border-radius: 50%;
+    animation: itinerarySpin 0.8s linear infinite;
+    margin: 0 auto 10px;
+}
+@keyframes itinerarySpin { to { transform: rotate(360deg); } }
+
+/* 硬汉主题适配 */
+body.theme-hard .itinerary-day-card {
+    background: linear-gradient(135deg, #1e1b4b, #312e81);
+    border-left-color: #818cf8;
+}
+body.theme-hard .itinerary-day-title { color: #c4b5fd; }
+body.theme-hard .itinerary-time-block { background: rgba(30, 27, 75, 0.6); color: #e0e7ff; }
+body.theme-hard .itinerary-time-label { color: #a78bfa; }
+body.theme-hard .itinerary-tip { background: #2d1b1b; color: #fca5a5; border-left-color: #ef4444; }
+body.theme-hard .itinerary-select {
+    background: #1f2937;
+    border-color: #374151;
+    color: #e5e7eb;
+}
+body.theme-hard .itinerary-day-weather.sunny { background: #3b2f1a; color: #fcd34d; }
+body.theme-hard .itinerary-day-weather.rain { background: #1a2e4a; color: #93c5fd; }
+body.theme-hard .itinerary-day-weather.cloudy { background: #1f2937; color: #d1d5db; }
+
+/* 少女主题适配 */
+body.theme-girl .itinerary-day-card {
+    background: linear-gradient(135deg, #fce7f3, #fdf2f8);
+    border-left-color: #ec4899;
+}
+body.theme-girl .itinerary-day-title { color: #be185d; }
+body.theme-girl .itinerary-time-label { color: #db2777; }
+body.theme-girl .itinerary-tip { background: #fef2f2; color: #9d174d; border-left-color: #f472b6; }
+body.theme-girl .itinerary-select:focus { border-color: #ec4899; box-shadow: 0 0 0 3px rgba(236, 72, 153, 0.1); }
+body.theme-girl .itinerary-spot-marker { background: #ec4899; box-shadow: 0 2px 8px rgba(236, 72, 153, 0.4); }

@@ -17,7 +17,7 @@
         <div class="header">
             <div class="header-left">
                 <span>🌤️</span>
-                <h1>云南旅游气象看板V5.0</h1> 
+                <h1>云南旅游气象看板V12.0</h1> 
                 <button id="reviewToggleBtn" class="review-toggle-btn">💬 评论</button>
             </div>
             <div class="header-right">
@@ -131,7 +131,7 @@
                         </label>
                     </div>
                     <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
-                        <label style="font-size: 13px; color: #333; font-weight: bold;">等温线</label>
+                        <label style="font-size: 13px; color: #333; font-weight: bold;">分层设色</label>
                         <label class="switch">
                             <input type="checkbox" id="isothermToggle">
                             <span class="slider round"></span>
@@ -205,6 +205,43 @@
                             <div class="festival-spinner"></div>
                             <p style="text-align:center; color:#6b7280; font-size:13px;">正在获取节庆天气...</p>
                         </div>
+                    </div>
+                </div>
+
+                <div class="card itinerary-panel" id="itineraryPanel">
+                    <div class="card-header-flex itinerary-header-row" style="cursor:pointer;" id="itineraryToggle">
+                        <h3 class="card-title">🤖 AI 智能旅行计划</h3>
+                        <span class="itinerary-toggle-icon" id="itineraryToggleIcon">▲</span>
+                    </div>
+                    <div id="itineraryBody">
+                        <div class="itinerary-form">
+                            <div class="itinerary-row">
+                                <select id="itineraryCitySelect" class="itinerary-select">
+                                    <option value="">选择城市</option>
+                                </select>
+                                <select id="itineraryDaysSelect" class="itinerary-select">
+                                    <option value="1">1天</option>
+                                    <option value="2" selected>2天</option>
+                                    <option value="3">3天</option>
+                                    <option value="4">4天</option>
+                                    <option value="5">5天</option>
+                                </select>
+                            </div>
+                            <div class="itinerary-row">
+                                <label style="font-size:12px; color:#6b7280; display:flex; align-items:center; gap:6px;">
+                                    <input type="checkbox" id="itineraryMapToggle" checked> 在地图上显示行程
+                                </label>
+                            </div>
+                            <button class="btn btn-primary" id="generateItineraryBtn" style="width:100%; background: linear-gradient(135deg, #8b5cf6, #6366f1);">
+                                ✨ AI 智能生成旅行计划
+                            </button>
+                        </div>
+                        <div id="itineraryResult" class="itinerary-result">
+                            <p style="font-size:13px; color:#6b7280; text-align:center; padding:20px;">
+                                🤖 选择城市和天数，AI 将结合未来天气<br>智能规划你的完美行程
+                            </p>
+                        </div>
+                        <button class="btn" id="clearItineraryMarkers" style="width:100%; display:none;">🗑️ 清除行程标记</button>
                     </div>
                 </div>
 

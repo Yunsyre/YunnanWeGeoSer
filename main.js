@@ -741,55 +741,177 @@ function clearWeatherPathLayers() {
 }
 
 // ==========================================
-// 等温线图层 (isotherms_avg.geojson)
+// 分层设色法 - 温度热力图层 (替代等温线)
 // ==========================================
+let isothermSamplePoints = null;
+let isothermCanvasOverlay = null;
+
+// 十六进颜色转 RGB
+function hexToRgb(hex) {
+    const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+    return result ? {
+        r: parseInt(result[1], 16),
+        g: parseInt(result[2], 16),
+        b: parseInt(result[3], 16)
+    } : { r: 96, g: 165, b: 250 };
+}
+
+// IDW 插值（使用距离最近的 K 个点）
+function idwInterpolate(lng, lat, points, k) {
+    // 计算所有距离
+    const distances = points.map((p, idx) => ({
+        idx: idx,
+        dist: Math.sqrt((p.lng - lng) ** 2 + (p.lat - lat) ** 2)
+    }));
+    
+    // 排序取最近的 k 个点
+    distances.sort((a, b) => a.dist - b.dist);
+    const nearest = distances.slice(0, k);
+    
+    // 如果距离为 0，直接返回该点温度
+    if (nearest[0].dist < 1e-8) {
+        return points[nearest[0].idx].temp;
+    }
+    
+    let numerator = 0;
+    let denominator = 0;
+    for (let i = 0; i < nearest.length; i++) {
+        const d = nearest[i].dist;
+        const w = 1 / (d * d);  // IDW power=2
+        numerator += points[nearest[i].idx].temp * w;
+        denominator += w;
+    }
+    
+    return denominator > 0 ? numerator / denominator : 20;
+}
+
+// 为分层设色法生成 Canvas 热力图
+function createHypsometricOverlay() {
+    if (!isothermSamplePoints || isothermSamplePoints.length === 0) return;
+    
+    // 降采样以减少计算量
+    let samplePoints = isothermSamplePoints;
+    if (samplePoints.length > 2000) {
+        const step = Math.ceil(samplePoints.length / 2000);
+        samplePoints = samplePoints.filter((_, i) => i % step === 0);
+    }
+    
+    // 计算数据范围
+    let minLat = Infinity, maxLat = -Infinity;
+    let minLng = Infinity, maxLng = -Infinity;
+    samplePoints.forEach(p => {
+        if (p.lat < minLat) minLat = p.lat;
+        if (p.lat > maxLat) maxLat = p.lat;
+        if (p.lng < minLng) minLng = p.lng;
+        if (p.lng > maxLng) maxLng = p.lng;
+    });
+    
+    // 添加边距
+    const latPad = (maxLat - minLat) * 0.08;
+    const lngPad = (maxLng - minLng) * 0.08;
+    minLat -= latPad; maxLat += latPad;
+    minLng -= lngPad; maxLng += lngPad;
+    
+    // Canvas 尺寸
+    const width = 400;
+    const height = 350;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    
+    const imageData = ctx.createImageData(width, height);
+    const data = imageData.data;
+    
+    const lngStep = (maxLng - minLng) / width;
+    const latStep = (maxLat - minLat) / height;
+    
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const lng = minLng + x * lngStep;
+            const lat = maxLat - y * latStep;
+            
+            const temp = idwInterpolate(lng, lat, samplePoints, 8);
+            const color = getColorByTemperature(temp);
+            const rgb = hexToRgb(color);
+            
+            const idx = (y * width + x) * 4;
+            data[idx] = rgb.r;
+            data[idx + 1] = rgb.g;
+            data[idx + 2] = rgb.b;
+            data[idx + 3] = 200;  // 固定透明度，外层用 overlay opacity 控制
+        }
+    }
+    
+    ctx.putImageData(imageData, 0, 0);
+    
+    // 移除旧图层
+    if (isothermCanvasOverlay && leafletMap.hasLayer(isothermCanvasOverlay)) {
+        leafletMap.removeLayer(isothermCanvasOverlay);
+    }
+    
+    // 创建图片叠加层
+    const bounds = [[minLat, minLng], [maxLat, maxLng]];
+    isothermCanvasOverlay = L.imageOverlay(canvas.toDataURL(), bounds, {
+        opacity: isothermOpacity,
+        className: 'isotherm-heatmap-overlay'
+    });
+}
+
 function loadIsotherms() {
     if (isothermLayer) {
         if (leafletMap.hasLayer(isothermLayer)) leafletMap.removeLayer(isothermLayer);
         isothermLayer = null;
     }
+    if (isothermCanvasOverlay && leafletMap.hasLayer(isothermCanvasOverlay)) {
+        leafletMap.removeLayer(isothermCanvasOverlay);
+        isothermCanvasOverlay = null;
+    }
+    
     fetch('isotherms_avg.geojson')
         .then(res => res.json())
         .then(data => {
-            isothermLayer = L.geoJSON(data, {
-                style: function(feature) {
-                    const t = feature.properties.temp;
-                    const color = getColorByTemperature(t);
-                    return {
-                        color: color,
-                        weight: 2.5,
-                        opacity: isothermOpacity,
-                        dashArray: '6, 4'
-                    };
-                },
-                onEachFeature: function(feature, layer) {
-                    const t = feature.properties.temp;
-                    layer.bindTooltip(`<b>${t}°C</b>`, {
-                        permanent: false,
-                        direction: 'center',
-                        className: 'isotherm-tooltip',
-                        offset: [0, 0]
+            // 提取所有轮廓点作为采样点
+            isothermSamplePoints = [];
+            data.features.forEach(feature => {
+                const temp = feature.properties.temp;
+                if (feature.geometry && feature.geometry.coordinates) {
+                    const coords = feature.geometry.type === 'MultiLineString'
+                        ? feature.geometry.coordinates.flat()
+                        : feature.geometry.coordinates;
+                    coords.forEach(coord => {
+                        isothermSamplePoints.push({
+                            lng: coord[0],
+                            lat: coord[1],
+                            temp: temp
+                        });
                     });
                 }
             });
+            
+            // 创建分层设色叠加层
+            createHypsometricOverlay();
+            
             if (isothermEnabled) {
-                isothermLayer.addTo(leafletMap);
+                if (isothermCanvasOverlay) {
+                    isothermCanvasOverlay.addTo(leafletMap);
+                }
             }
         })
         .catch(err => console.warn('加载等温线数据失败:', err));
 }
 
 function toggleIsotherm() {
-    if (!isothermLayer) {
+    if (!isothermSamplePoints) {
         loadIsotherms();
     }
     if (isothermEnabled) {
-        if (isothermLayer && !leafletMap.hasLayer(isothermLayer)) {
-            isothermLayer.addTo(leafletMap);
+        if (isothermCanvasOverlay && !leafletMap.hasLayer(isothermCanvasOverlay)) {
+            isothermCanvasOverlay.addTo(leafletMap);
         }
     } else {
-        if (isothermLayer && leafletMap.hasLayer(isothermLayer)) {
-            leafletMap.removeLayer(isothermLayer);
+        if (isothermCanvasOverlay && leafletMap.hasLayer(isothermCanvasOverlay)) {
+            leafletMap.removeLayer(isothermCanvasOverlay);
         }
     }
     const opacityCtrl = document.getElementById('isothermOpacityControl');
@@ -799,19 +921,9 @@ function toggleIsotherm() {
 }
 
 function updateIsothermOpacity() {
-    if (!isothermLayer) return;
-    isothermLayer.eachLayer(function(layer) {
-        if (layer.setStyle) {
-            const t = layer.feature.properties.temp;
-            const color = getColorByTemperature(t);
-            layer.setStyle({
-                color: color,
-                weight: 2.5,
-                opacity: isothermOpacity,
-                dashArray: '6, 4'
-            });
-        }
-    });
+    if (isothermCanvasOverlay) {
+        isothermCanvasOverlay.setOpacity(isothermOpacity);
+    }
 }
 
 document.getElementById('weatherPathToggle').addEventListener('change', function() {
@@ -2410,12 +2522,355 @@ function renderFestivalPanel(festivals) {
 
 let reviewMode = false;
 
+// ==========================================
+// AI 智能旅行计划生成器
+// ==========================================
+let itineraryMarkers = [];
+let itineraryCollapsed = false;
+
+// 云南热门景点预设（按城市）
+const cityAttractions = {
+    "昆明市": ["石林风景区", "滇池海埂公园", "翠湖公园", "云南民族村", "西山龙门", "斗南花市", "官渡古镇", "金马碧鸡坊"],
+    "大理白族自治州": ["大理古城", "洱海", "喜洲古镇", "双廊古镇", "崇圣寺三塔", "苍山", "蝴蝶泉", "沙溪古镇"],
+    "丽江市": ["丽江古城", "玉龙雪山", "蓝月谷", "束河古镇", "白沙古镇", "拉市海", "泸沽湖", "虎跳峡"],
+    "西双版纳傣族自治州": ["告庄西双景", "中科院植物园", "野象谷", "曼听公园", "星光夜市", "傣族园", "望天树景区"],
+    "迪庆藏族自治州": ["松赞林寺", "普达措国家公园", "梅里雪山", "独克宗古城", "纳帕海", "虎跳峡"],
+    "红河哈尼族彝族自治州": ["元阳梯田", "建水古城", "朱家花园", "建水文庙", "蒙自碧色寨", "弥勒东风韵"],
+    "普洱市": ["景迈山古茶林", "普洱国家公园", "茶马古道", "那柯里茶马驿站", "中华普洱茶博览苑"],
+    "保山市": ["腾冲热海", "和顺古镇", "火山地热公园", "北海湿地", "国殇墓园"],
+    "曲靖市": ["罗平油菜花海", "九龙瀑布群", "大海草山", "凤凰谷", "珠江源"],
+    "玉溪市": ["抚仙湖", "澄江化石地", "红塔山", "聂耳音乐广场", "禄充风景区"],
+    "楚雄彝族自治州": ["世界恐龙谷", "元谋土林", "彝人古镇", "黑井古镇", "紫溪山"],
+    "昭通市": ["大山包", "鸡公山峡谷", "黄连河瀑布群", "豆沙关"],
+    "文山壮族苗族自治州": ["普者黑", "坝美世外桃源", "老山风景区", "砚山浴仙湖"],
+    "临沧市": ["翁丁佤寨", "沧源崖画", "大雪山", "五老山森林公园"],
+    "怒江傈僳族自治州": ["丙中洛", "怒江第一湾", "独龙江", "石月亮", "老姆登"],
+    "德宏傣族景颇族自治州": ["瑞丽姐告", "一寨两国", "莫里热带雨林", "勐巴娜西珍奇园"]
+};
+
+// 天气分组
+function getWeatherGroup(weatherText) {
+    if (weatherText.includes('雨')) return 'rain';
+    if (weatherText.includes('晴')) return 'sunny';
+    return 'cloudy';
+}
+
+// 获取未来多天预报
+async function getMultiDayForecast(adcode, days) {
+    try {
+        const res = await fetchWithTimeout(
+            `https://restapi.amap.com/v3/weather/weatherInfo?key=${config.amapApiKey}&city=${adcode}&extensions=all`
+        );
+        const data = await res.json();
+        if (data.status === '1' && data.forecasts.length > 0) {
+            return data.forecasts[0].casts.slice(0, days);
+        }
+        return [];
+    } catch (err) {
+        console.warn('获取多日预报失败:', err);
+        return [];
+    }
+}
+
+// 生成 AI 旅行计划
+async function generateItinerary() {
+    const citySelect = document.getElementById('itineraryCitySelect');
+    const daysSelect = document.getElementById('itineraryDaysSelect');
+    const resultDiv = document.getElementById('itineraryResult');
+    const genBtn = document.getElementById('generateItineraryBtn');
+
+    if (!citySelect.value) {
+        alert('请先选择目的地城市');
+        return;
+    }
+
+    const city = citySelect.value;
+    const days = parseInt(daysSelect.value);
+    const configItem = yunnanConfig.find(c => c.standardName === city);
+    
+    genBtn.disabled = true;
+    genBtn.textContent = '⏳ AI 正在智能规划中...';
+    resultDiv.innerHTML = `
+        <div class="itinerary-loading">
+            <div class="itinerary-spinner"></div>
+            <p style="font-size:13px; color:#7c3aed;">🤖 AI 正在分析 ${city} 未来${days}天天气<br>为你规划最佳行程...</p>
+        </div>
+    `;
+
+    try {
+        // 获取天气预报
+        let forecasts = [];
+        if (configItem) {
+            forecasts = await getMultiDayForecast(configItem.queryAdcode, days);
+        }
+
+        // 获取当前天气
+        const currentWeather = weatherData[city] || { temp: '20', text: '晴', humidity: '50' };
+
+        // 景点列表
+        const attractions = cityAttractions[city] || ['当地热门景点', '特色街区', '自然风光', '美食探店'];
+
+        // 构建 AI prompt
+        let forecastInfo = '';
+        if (forecasts.length > 0) {
+            forecastInfo = '未来天气：\n' + forecasts.map((f, i) =>
+                `第${i + 1}天(${f.date})：白天${f.dayweather} ${f.daytemp}℃ / 夜间${f.nightweather} ${f.nighttemp}℃`
+            ).join('\n');
+        } else {
+            forecastInfo = `当前天气：${currentWeather.text}，温度${currentWeather.temp}℃`;
+        }
+
+        const season = getCurrentSeason();
+        const attractionList = attractions.slice(0, 10).join('、');
+
+        const systemPrompt = `你是云南资深旅游规划师。必须严格输出JSON格式的旅行计划，不要任何额外文字。
+
+规则：
+1. 根据每天的天气预报智能安排活动（雨天安排室内/古镇，晴天安排户外/自然风光）
+2. 每天分为上午、下午、晚上三个时段
+3. 每个时段推荐1-2个合适的景点/活动
+4. 每天给出一个天气提示（如带伞、防晒、保暖等）
+5. 景点从列表中选，也可合理添加
+6. 行程要符合逻辑（同区域景点放一起）
+
+输出格式（纯JSON）：
+{
+  "summary": "一句话总结这次旅行",
+  "days": [{
+    "day": 1,
+    "date": "日期",
+    "weather": "天气描述",
+    "weatherIcon": "☀️/🌧️/☁️",
+    "morning": "上午行程",
+    "afternoon": "下午行程",
+    "evening": "晚上行程",
+    "tip": "今日天气提示"
+  }]
+}`;
+
+        const userPrompt = `城市：${city}
+天数：${days}天
+季节：${season}
+${forecastInfo}
+可用景点：${attractionList}
+当前温度：${currentWeather.temp}℃
+
+请生成${days}天的 ${city} 旅行计划。`;
+
+        const apiKey = config.qwenApiKey;
+        const response = await fetchWithTimeout(
+            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+            {
+                method: 'POST',
+                headers: {
+                    "Authorization": `Bearer ${apiKey}`,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    "model": "qwen-plus",
+                    "messages": [
+                        { "role": "system", "content": systemPrompt },
+                        { "role": "user", "content": userPrompt }
+                    ],
+                    "temperature": 0.7,
+                    "max_tokens": 2000
+                })
+            },
+            20000
+        );
+
+        const resJson = await response.json();
+
+        if (resJson.choices && resJson.choices.length > 0) {
+            const content = resJson.choices[0].message.content.trim();
+            // 尝试解析 JSON
+            const jsonMatch = content.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+                const plan = JSON.parse(jsonMatch[0]);
+                renderItinerary(plan, forecasts);
+                if (document.getElementById('itineraryMapToggle').checked) {
+                    showItineraryOnMap(city, plan);
+                }
+            } else {
+                throw new Error('AI返回格式异常');
+            }
+        } else {
+            throw new Error(resJson.error?.message || 'API调用失败');
+        }
+
+    } catch (err) {
+        console.error('生成旅行计划失败:', err);
+        resultDiv.innerHTML = `
+            <p style="color:#ef4444; text-align:center; padding:20px;">
+                ❌ 生成失败：${err.message}<br>
+                <button onclick="generateItinerary()" style="margin-top:10px; padding:6px 16px; border-radius:6px; border:1px solid #ef4444; color:#ef4444; background:white; cursor:pointer;">🔄 重试</button>
+            </p>
+        `;
+    } finally {
+        genBtn.disabled = false;
+        genBtn.textContent = '✨ AI 智能生成旅行计划';
+    }
+}
+
+// 渲染行程到面板
+function renderItinerary(plan, forecasts) {
+    const resultDiv = document.getElementById('itineraryResult');
+
+    let html = '';
+    if (plan.summary) {
+        html += `<div style="background:linear-gradient(135deg, #ede9fe, #ddd6fe); border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:13px; color:#5b21b6; font-weight:bold;">📋 ${plan.summary}</div>`;
+    }
+
+    plan.days.forEach((day, idx) => {
+        const dayWeather = forecasts && forecasts[idx] ? forecasts[idx] : null;
+        const weatherText = dayWeather
+            ? `${dayWeather.dayweather} ${dayWeather.nighttemp}~${dayWeather.daytemp}℃`
+            : (day.weather || '');
+        const weatherIcon = day.weatherIcon || (dayWeather && dayWeather.dayweather.includes('雨') ? '🌧️' : dayWeather && dayWeather.dayweather.includes('晴') ? '☀️' : '☁️');
+        const weatherClass = getWeatherGroup(weatherText);
+        const dateStr = day.date || (dayWeather ? dayWeather.date : `第${day.day}天`);
+
+        html += `
+        <div class="itinerary-day-card">
+            <div class="itinerary-day-header">
+                <span class="itinerary-day-title">📍 第${day.day}天 · ${dateStr}</span>
+                <span class="itinerary-day-weather ${weatherClass}">${weatherIcon} ${weatherText}</span>
+            </div>
+            <div class="itinerary-time-block">
+                <div class="itinerary-time-label">🌅 上午</div>
+                <div>${day.morning || '自由探索当地特色'}</div>
+            </div>
+            <div class="itinerary-time-block">
+                <div class="itinerary-time-label">☀️ 下午</div>
+                <div>${day.afternoon || '游览核心景点'}</div>
+            </div>
+            <div class="itinerary-time-block">
+                <div class="itinerary-time-label">🌙 晚上</div>
+                <div>${day.evening || '体验夜市美食'}</div>
+            </div>
+            <div class="itinerary-tip">
+                <span class="itinerary-tip-icon">⚠️</span>${day.tip || '根据天气情况合理安排行程'}
+            </div>
+        </div>`;
+    });
+
+    resultDiv.innerHTML = html;
+}
+
+// 在地图上显示行程标记
+function showItineraryOnMap(city, plan) {
+    clearItineraryMarkers();
+    const configItem = yunnanConfig.find(c => c.standardName === city);
+    const cityCenter = configItem ? configItem.center : [25.0, 102.7];
+
+    // 把视野移到城市
+    leafletMap.setView(cityCenter, configItem ? 10 : 8, { animate: true });
+
+    // 以城市为中心，生成周边行程标记点
+    const offsets = [
+        [0, 0],       // 中心
+        [0.05, 0.08], [0.08, -0.05], [-0.06, 0.07],
+        [-0.04, -0.09], [0.1, 0.03], [-0.09, 0.02],
+        [0.02, -0.07], [-0.07, -0.04], [0.07, 0.06],
+        [-0.03, 0.05], [0.05, -0.03], [-0.08, 0.04],
+        [0.04, 0.02], [-0.05, -0.06], [0.06, -0.08]
+    ];
+    const colors = ['#ef4444', '#f97316', '#f59e0b', '#10b981', '#3b82f6'];
+
+    plan.days.forEach((day, dayIdx) => {
+        const color = colors[dayIdx % colors.length];
+        const dayMarkers = [];
+
+        // 上午点
+        const amPos = [
+            cityCenter[0] + offsets[dayIdx * 3][0],
+            cityCenter[1] + offsets[dayIdx * 3][1]
+        ];
+        // 下午点
+        const pmPos = [
+            cityCenter[0] + offsets[dayIdx * 3 + 1][0],
+            cityCenter[1] + offsets[dayIdx * 3 + 1][1]
+        ];
+        // 晚上点
+        const evPos = [
+            cityCenter[0] + offsets[dayIdx * 3 + 2][0],
+            cityCenter[1] + offsets[dayIdx * 3 + 2][1]
+        ];
+
+        const times = [
+            { pos: amPos, label: '上午', icon: '🌅' },
+            { pos: pmPos, label: '下午', icon: '☀️' },
+            { pos: evPos, label: '晚上', icon: '🌙' }
+        ];
+
+        times.forEach((t, i) => {
+            const num = dayIdx * 3 + i + 1;
+            const marker = L.marker(t.pos, {
+                icon: L.divIcon({
+                    html: `<div class="itinerary-spot-marker" style="background:${color};">${num}</div>`,
+                    className: 'itinerary-spot-marker-container',
+                    iconSize: [28, 28],
+                    iconAnchor: [14, 14]
+                })
+            }).addTo(leafletMap);
+
+            marker.bindTooltip(
+                `<b>第${day.day}天 ${t.label}</b><br>${t.label === '上午' ? day.morning : t.label === '下午' ? day.afternoon : day.evening}`,
+                { direction: 'top', offset: [0, -5] }
+            );
+
+            dayMarkers.push(marker);
+        });
+
+        // 连线（同一天的三个时段）
+        if (dayMarkers.length >= 2) {
+            const line = L.polyline(
+                dayMarkers.map(m => m.getLatLng()),
+                { color: color, weight: 2, opacity: 0.6, dashArray: '8, 4' }
+            ).addTo(leafletMap);
+            itineraryMarkers.push(line);
+        }
+
+        itineraryMarkers.push(...dayMarkers);
+    });
+
+    // 显示清除按钮
+    const clearBtn = document.getElementById('clearItineraryMarkers');
+    if (clearBtn) clearBtn.style.display = '';
+}
+
+function clearItineraryMarkers() {
+    itineraryMarkers.forEach(m => {
+        if (leafletMap.hasLayer(m)) leafletMap.removeLayer(m);
+    });
+    itineraryMarkers = [];
+    const clearBtn = document.getElementById('clearItineraryMarkers');
+    if (clearBtn) clearBtn.style.display = 'none';
+}
+
+// 初始化城市下拉列表
+function initItineraryCitySelect() {
+    const select = document.getElementById('itineraryCitySelect');
+    if (!select) return;
+    select.innerHTML = '<option value="">选择城市</option>';
+    yunnanConfig.forEach(item => {
+        const option = document.createElement('option');
+        option.value = item.standardName;
+        option.textContent = item.shortName + ' ←推荐热门🔥';
+        select.appendChild(option);
+    });
+}
+
+// ==========================================
+// DOM 初始化
+// ==========================================
+
 document.addEventListener('DOMContentLoaded', () => {
     initPOISearch();
     loadFestivalWeather();
     loadIsotherms();
 
-    // 等温线开关
+    // 分层设色开关
     const isothermToggle = document.getElementById('isothermToggle');
     if (isothermToggle) {
         isothermToggle.addEventListener('change', function() {
@@ -2424,7 +2879,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // 等温线透明度
+    // 分层设色透明度
     const isothermOpacitySlider = document.getElementById('isothermOpacitySlider');
     if (isothermOpacitySlider) {
         isothermOpacitySlider.addEventListener('input', function() {
@@ -2587,4 +3042,31 @@ document.addEventListener('DOMContentLoaded', () => {
         tagOptions[0].classList.add('active');
         selectedTag = '推荐';
     });
+
+    // AI 智能旅行计划 - 初始化与事件绑定
+    initItineraryCitySelect();
+
+    const itineraryToggle = document.getElementById('itineraryToggle');
+    const itineraryBody = document.getElementById('itineraryBody');
+    const itineraryIcon = document.getElementById('itineraryToggleIcon');
+    if (itineraryToggle && itineraryBody) {
+        itineraryToggle.addEventListener('click', () => {
+            itineraryCollapsed = !itineraryCollapsed;
+            itineraryBody.style.display = itineraryCollapsed ? 'none' : 'block';
+            itineraryIcon.textContent = itineraryCollapsed ? '▼' : '▲';
+        });
+    }
+
+    const genBtn = document.getElementById('generateItineraryBtn');
+    if (genBtn) {
+        genBtn.addEventListener('click', generateItinerary);
+    }
+
+    const clearBtn = document.getElementById('clearItineraryMarkers');
+    if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+            clearItineraryMarkers();
+            clearBtn.style.display = 'none';
+        });
+    }
 });
