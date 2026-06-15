@@ -2870,11 +2870,20 @@ document.addEventListener('DOMContentLoaded', () => {
     loadFestivalWeather();
     loadIsotherms();
 
-    // 分层设色开关
+    // 分层设色开关（与温度填色互斥）
     const isothermToggle = document.getElementById('isothermToggle');
     if (isothermToggle) {
         isothermToggle.addEventListener('change', function() {
             isothermEnabled = this.checked;
+            // ★ 互斥：开启分层设色时，自动关闭温度填色
+            if (isothermEnabled) {
+                const tempToggle = document.getElementById('tempLayerToggle');
+                if (tempToggle && tempToggle.checked) {
+                    tempToggle.checked = false;
+                    tempLayerEnabled = false;
+                    updateTempLayerVisibility();
+                }
+            }
             toggleIsotherm();
         });
     }
@@ -2905,6 +2914,15 @@ document.addEventListener('DOMContentLoaded', () => {
         tempLayerEnabled = tempToggle.checked;
         tempToggle.addEventListener('change', function() {
             tempLayerEnabled = this.checked;
+            // ★ 互斥：开启温度填色时，自动关闭分层设色
+            if (tempLayerEnabled) {
+                const isothermToggle = document.getElementById('isothermToggle');
+                if (isothermToggle && isothermToggle.checked) {
+                    isothermToggle.checked = false;
+                    isothermEnabled = false;
+                    toggleIsotherm();
+                }
+            }
             updateTempLayerVisibility();
         });
     }
